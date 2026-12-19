@@ -33,6 +33,7 @@ import stat
 import tomllib
 
 from src.common.logger import get_logger
+from src.common.nono_context import is_phone_only_mode
 from src.common.paths import (
     builtin_plugin_config_root,
     builtin_plugin_root,
@@ -441,7 +442,9 @@ class PluginRuntimeManager(
 
     @staticmethod
     def _get_builtin_plugin_dirs() -> List[Path]:
-        """内置插件目录：src/plugins/built_in/"""
+        """内置插件目录：src/plugins/built_in/（纯手机模式下跳过外部渠道内置适配器）"""
+        if is_phone_only_mode():
+            return []
         candidate = builtin_plugin_root()
         return [candidate] if candidate.is_dir() else []
 
@@ -921,16 +924,19 @@ class PluginRuntimeManager(
         plugin_root = third_party_plugin_root()
         await asyncio.to_thread(plugin_root.mkdir, parents=True, exist_ok=True)
         self._adapter_migration_errors.clear()
-        for plugin_ids, migrate in (
-            ((QQ_OFFICIAL_PLUGIN_ID,), migrate_qq_official_adapter),
-            ((TELEGRAM_PLUGIN_ID, TELEGRAM_LEGACY_ID), migrate_telegram_adapter),
-        ):
-            try:
-                await asyncio.to_thread(migrate)
-            except (OSError, ValueError) as exc:
-                reason = f"适配器迁移失败，请修复后重启 Bot：{exc}"
-                logger.exception(f"{plugin_ids[0]} {reason}")
-                self._adapter_migration_errors.update(dict.fromkeys(plugin_ids, reason))
+        if is_phone_only_mode():
+            logger.info("诺诺纯手机精简模式已开启（NONO_PHONE_ONLY=1）：跳过 QQ / Telegram / 微信等外部渠道内置适配器")
+        else:
+            for plugin_ids, migrate in (
+                ((QQ_OFFICIAL_PLUGIN_ID,), migrate_qq_official_adapter),
+                ((TELEGRAM_PLUGIN_ID, TELEGRAM_LEGACY_ID), migrate_telegram_adapter),
+            ):
+                try:
+                    await asyncio.to_thread(migrate)
+                except (OSError, ValueError) as exc:
+                    reason = f"适配器迁移失败，请修复后重启 Bot：{exc}"
+                    logger.exception(f"{plugin_ids[0]} {reason}")
+                    self._adapter_migration_errors.update(dict.fromkeys(plugin_ids, reason))
         await self._plugin_catalog.start(self._get_builtin_plugin_dirs(), [plugin_root])
 
         _cfg = config_manager.get_global_config().plugin_runtime
